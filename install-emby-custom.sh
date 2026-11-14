@@ -1841,6 +1841,22 @@ fi
 # 10. ADDON AND CSS DOWNLOAD
 # ==============================================================================
 
+# --status row for the container instance. A different container id alone is
+# NOT drift: an app restart or update recreates the container, and reapply
+# (or the watchdog) puts the customizations back on the new instance without
+# a new install. Whether something is actually missing is decided by the
+# file rows, so this row only reports which case applies.
+#   status_container_id_row SAME_INSTANCE(0|1) FILES_DRIFT(0|1)
+status_container_id_row() {
+    if [ "$1" = "1" ]; then
+        printf '  %-22s OK (same instance as at install time)\n' "container id"
+    elif [ "$2" = "1" ]; then
+        printf '  %-22s CHANGED (container recreated since that install; the rows above show what it lost)\n' "container id"
+    else
+        printf '  %-22s RECREATED (new instance; the customizations are present on it)\n' "container id"
+    fi
+}
+
 # --status: read-only comparison of the container with the last successful
 # install (its installed-SHA256SUMS.txt + manifest), then exit.
 if [ "$STATUS_ONLY" = "1" ]; then
@@ -1880,9 +1896,9 @@ if [ "$STATUS_ONLY" = "1" ]; then
     fi
     printf '  %-22s %s\n' "NativeSpotlight plugin" "$NATIVE_SPOTLIGHT_PLUGIN"
     if docker inspect "$CONTAINER" -f '{{.Id}}' 2>/dev/null | grep -qF "$(grep -o '"container_id": "[0-9a-f]*"' "$STATUS_MANIFEST" | cut -d'"' -f4)"; then
-        printf '  %-22s OK (same instance as at install time)\n' "container id"
+        status_container_id_row 1 "$STATUS_DRIFT"
     else
-        printf '  %-22s CHANGED (container recreated since that install)\n' "container id"; STATUS_DRIFT=1
+        status_container_id_row 0 "$STATUS_DRIFT"
     fi
     STATUS_CSS_TMP="$(mktemp "$CUSTOM_ROOT/.status-css.XXXXXX.tmp")"
     if curl --silent --location --connect-timeout 10 --max-time 20 -K "$EMBY_TOKEN_CURL_CONFIG" \

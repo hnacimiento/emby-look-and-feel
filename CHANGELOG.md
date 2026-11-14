@@ -13,6 +13,13 @@ with `./install-emby-custom.sh --version`.
 
 ### [Unreleased]
 
+#### Fixed
+- `--status` no longer reports drift only because the container was recreated
+  (app restart or update) when reapply or the watchdog already restored the
+  customizations on the new instance: the `container id` row now reads
+  `RECREATED` and the exit code is `0`. Missing or changed files still count
+  as drift, as before.
+
 ### [1.3.2] - 2026-11-13
 
 #### Changed
@@ -258,6 +265,13 @@ versiones siguen [Versionado Semántico](https://semver.org/lang/es/). El
 script informa su versión con `./install-emby-custom.sh --version`.
 
 ### [Sin publicar]
+
+#### Corregido
+- `--status` ya no informa diferencias solo porque el container se recreó
+  (reinicio o actualización de la app) cuando reapply o el watchdog ya
+  restauraron las personalizaciones en la instancia nueva: la fila
+  `container id` ahora dice `RECREATED` y el exit code es `0`. Los archivos
+  faltantes o cambiados siguen contando como diferencia, como antes.
 
 ### [1.3.2] - 2026-11-13
 

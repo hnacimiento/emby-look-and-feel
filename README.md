@@ -174,7 +174,7 @@ Flags (all optional, combinable):
 - `--container=NAME`, `--emby-url=URL` — skip detection for that item.
 - `--config=PATH`, `--print-config` — see [Configuration file](#configuration-file).
 - `--dry-run` — everything up to and including the addon edits and the `index.html`/`skinmanager.js` staging, then stop **before** backup/install. Nothing in the container or Emby changes.
-- `--status` — compare the container (addons, `index.html`, `skinmanager.js`, `theme.css`, `spotlight-items.txt`, `ratings-data.json`, Branding CustomCss, container id, Emby version) with the last successful install, and report whether the optional NativeSpotlight plugin is present; exit `0` if identical, `1` on drift.
+- `--status` — compare the container (addons, `index.html`, `skinmanager.js`, `theme.css`, `spotlight-items.txt`, `ratings-data.json`, Branding CustomCss, container id, Emby version) with the last successful install, and report whether the optional NativeSpotlight plugin is present; exit `0` if identical, `1` on drift. A recreated container (app restart or update) is reported in the `container id` row but is not drift by itself: after reapply or the watchdog restore the files it reads `RECREATED` and exits `0`.
 - `--check-updates` — download and compare hashes with the last successful install, report what changed upstream, exit without installing.
 - `--uninstall` — run the newest generated `rollback-<timestamp>.sh` for the detected container.
 - `--require-known-hashes` — abort (instead of warn) if a downloaded addon's SHA256 differs from the last successful install. Never blocks the first time an addon is seen.
@@ -556,7 +556,7 @@ Flags (todas opcionales, combinables):
 - `--container=NOMBRE`, `--emby-url=URL` — saltear la detección de ese dato.
 - `--config=PATH`, `--print-config` — ver [Archivo de configuración](#archivo-de-configuración).
 - `--dry-run` — todo hasta la edición de addons y la preparación de `index.html`/`skinmanager.js` inclusive, y para **antes** de backup/instalación. No cambia nada en el container ni en Emby.
-- `--status` — compara el container (addons, `index.html`, `skinmanager.js`, `theme.css`, `spotlight-items.txt`, `ratings-data.json`, CustomCss de Branding, id del container, versión de Emby) con la última instalación exitosa, e informa si está el plugin opcional NativeSpotlight; exit `0` si es idéntico, `1` si hay diferencias.
+- `--status` — compara el container (addons, `index.html`, `skinmanager.js`, `theme.css`, `spotlight-items.txt`, `ratings-data.json`, CustomCss de Branding, id del container, versión de Emby) con la última instalación exitosa, e informa si está el plugin opcional NativeSpotlight; exit `0` si es idéntico, `1` si hay diferencias. Un container recreado (reinicio o actualización de la app) se informa en la fila `container id` pero no es una diferencia por sí solo: después de que reapply o el watchdog restauran los archivos dice `RECREATED` y sale con `0`.
 - `--check-updates` — descarga y compara hashes con la última instalación exitosa, informa qué cambió en upstream y sale sin instalar.
 - `--uninstall` — corre el `rollback-<timestamp>.sh` más reciente del container detectado.
 - `--require-known-hashes` — abortar (en vez de avisar) si el SHA256 de un addon descargado difiere de la última instalación exitosa. Nunca bloquea la primera vez que se ve un addon.
