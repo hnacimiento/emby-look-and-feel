@@ -2,9 +2,11 @@
 # Before each commit: run gitleaks on the staged changes.
 # Enable once per clone with:  git config core.hooksPath .githooks
 # Point GITLEAKS at the binary if it is not on PATH.
+# Fails closed: without gitleaks the commit is refused, not waved through.
 GL=${GITLEAKS:-gitleaks}
-if command -v "$GL" >/dev/null 2>&1; then
-    "$GL" git --staged --redact --no-banner --config .gitleaks.toml . || exit 1
-else
-    echo "warning: gitleaks not found (set GITLEAKS or add it to PATH); skipping secret scan" >&2
+if ! command -v "$GL" >/dev/null 2>&1; then
+    echo "error: gitleaks not found ($GL): nothing was scanned, commit refused." >&2
+    echo "Set GITLEAKS or add it to PATH. To commit unscanned: git commit --no-verify" >&2
+    exit 1
 fi
+"$GL" git --staged --redact --no-banner --config .gitleaks.toml . || exit 1

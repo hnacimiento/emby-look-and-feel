@@ -13,6 +13,10 @@ with `./install-emby-custom.sh --version`.
 
 ### [Unreleased]
 
+#### Changed
+- Repository tooling: the pre-commit hook now refuses the commit when gitleaks is missing, instead of warning and
+  skipping the scan. New tests check the hook and that `VERSION`, `SCRIPT_VERSION` and the CHANGELOG agree.
+
 ### [1.3.4] - 2026-12-27
 
 Security release for the optional nginx files (`deploy/nginx/`). Updating the
@@ -337,6 +341,10 @@ versiones siguen [Versionado Semántico](https://semver.org/lang/es/). El
 script informa su versión con `./install-emby-custom.sh --version`.
 
 ### [Sin publicar]
+
+#### Cambiado
+- Herramientas del repositorio: el hook de pre-commit ahora rechaza el commit si falta gitleaks, en lugar de avisar y
+  saltear la revisión. Tests nuevos comprueban el hook y que `VERSION`, `SCRIPT_VERSION` y el CHANGELOG coincidan.
 
 ### [1.3.4] - 2026-12-27
 

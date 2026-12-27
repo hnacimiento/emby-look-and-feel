@@ -28,7 +28,7 @@
   mirror. Do not commit, merge or tag directly on GitHub: the mirror overwrites it.
 - No push without the maintainer's explicit OK for that push.
 - Enable the secret-scan hook once per clone: `git config core.hooksPath .githooks` (gitleaks; set
-  `GITLEAKS` if the binary is not on `PATH`).
+  `GITLEAKS` if the binary is not on `PATH`). Without gitleaks the hook refuses the commit.
 - Keep the documentation in sync with every code change (README and docs are bilingual; code and comments
   in English).
 - If an `AGENTS.local.md` exists next to this file, read it too: it holds machine-local settings that are
@@ -59,7 +59,7 @@
   lectura. No hagas commits, merges ni tags directamente en GitHub: el espejo los pisa.
 - Ningún push sin el OK explícito del mantenedor para ese push.
 - Activá el hook de secretos una vez por clon: `git config core.hooksPath .githooks` (gitleaks; definí
-  `GITLEAKS` si el binario no está en el `PATH`).
+  `GITLEAKS` si el binario no está en el `PATH`). Sin gitleaks el hook rechaza el commit.
 - Mantené la documentación al día con cada cambio de código (README y docs bilingües; código y comentarios
   en inglés).
 - Si existe un `AGENTS.local.md` junto a este archivo, leelo también: tiene la configuración local de la

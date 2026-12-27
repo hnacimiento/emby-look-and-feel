@@ -16,6 +16,8 @@ SUITES=(
     "$HERE/unit/test_ratings_omdb_css.sh"
     "$HERE/unit/test_status_container_row.sh"
     "$HERE/unit/test_nginx_path_guard.sh"
+    "$HERE/unit/test_version_consistency.sh"
+    "$HERE/unit/test_precommit_hook.sh"
     "$HERE/integration/test_rollback_failure_states.sh"
     "$HERE/integration/test_reapply_failure_states.sh"
     "$HERE/integration/test_nginx_activate.sh"
