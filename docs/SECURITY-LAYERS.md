@@ -16,8 +16,8 @@ project)* ship in `deploy/nginx/`; *(host)* are host services.
 browser ──TLS──> nginx vhost ──> [host check] ──> [location match]
                                                      │
               /emby/…, /web/…  ── admin paths LAN-only ── method gate (WAN) ── Emby
-              /api-proxy/…     ── client-origin gate ── rate limit ── key injection ── cache ── TMDB/MDBList/Kinopoisk/OMDb
-              /cors-proxy/…    ── target allow-list ── method gate ── cache ── RT/AlloCiné web (opt-in)
+              /api-proxy/…     ── path check ── client-origin gate ── rate limit ── key injection ── cache ── TMDB/MDBList/Kinopoisk/OMDb
+              /cors-proxy/…    ── path check ── target allow-list ── method gate ── cache ── RT/AlloCiné web (opt-in)
                                                      │
                        fail2ban (reads the access logs of the three paths above)
 ```
@@ -78,6 +78,86 @@ Referer.
 `OPTIONS` answered locally (`204`). Stops: bulk scraping through the proxy,
 which would burn the daily quota of the MDBList key.
 
+### 7b. Both proxies — control characters in the path *(this project)*
+First directive of the CORS proxy location and of `emby-api-common.conf`:
+
+```nginx
+if ($uri ~ "[\x00-\x1F\x7F]") { return 400; }
+```
+
+**Why it is needed.** nginx stores the path percent-decoded in `$uri` and in
+the captures of a regex `location`. When `proxy_pass` contains variables,
+nginx sends the resulting URI exactly as written, without encoding it again.
+So `%0D%0A` in the requested path became a real line break in the request
+nginx sent out: whatever followed it was read as a new header, or as a second
+request on the same connection (CWE-93, CRLF injection / request splitting).
+A second effect, in the CORS proxy's allow-list: in PCRE `$` also matches
+before a trailing newline, so `<allowed host>%0A` passed the host check and
+put that newline in the outgoing `Host` header.
+
+The API proxy has a second check, right after the first:
+`if ($uri ~ "[?#]") { return 400; }`. For the same reason, an encoded `?`
+(`%3F`) in the path became the start of the outgoing query string: the client
+could put its own parameters *before* the ones nginx adds, and the real key
+ended up inside the value of the client's last parameter. The CORS proxy does
+not need it: its `location` does not match a path with a decoded `?`, and its
+requests carry no credentials.
+
+**Affected:** `emby-cors-proxy.conf` and `emby-api-common.conf` of versions
+1.0.0 to 1.3.3, if your vhost includes them.
+
+| | CORS proxy | API proxy |
+|---|---|---|
+| Who could send it | anyone who can reach the vhost, no session needed. `ENABLE_SITE_SCRAPING=0` does not change that: it only stops the addons from using the location | a client that passes layers 6 and 6b: a valid Emby session, or a LAN address |
+| Where it went | only the servers of the allow-listed sites (`rottentomatoes.com`, `allocine.fr` and, up to 1.3.1, `themoviedb.org`), from your server's address | only the API provider of that location; the altered request carried your API key for that same provider |
+| What it did not allow | choosing another server to connect to | choosing another server to connect to. Reading the key through an encoded `?` could **not be ruled out**: it depends on whether the provider repeats a parameter in its answer. Fixed in 1.3.4 |
+
+Reproduced against a simulated destination with the complete snippets. What
+the real sites and APIs do with such a request was not tested, and there is no
+evidence of it having been used. If people you do not fully trust have an
+account on your Emby, consider rotating the API keys after updating.
+
+**Update an existing installation:**
+
+1. Get the current files and run `./deploy/nginx/install.sh --vhost <your vhost file> --fail2ban`
+   (it backs up, tests and reverts by itself). By hand: copy
+   `emby-cors-proxy.conf` and `emby-api-common.conf` over the old ones, then
+   `nginx -t` and reload.
+2. If you **pasted** the locations instead of including the files (e.g. in
+   Nginx Proxy Manager's *Advanced* tab), paste the new version again, or add
+   the first line above inside each `/cors-proxy/` and `/api-proxy/` location,
+   before anything else, and the `[?#]` one after it in the `/api-proxy/` ones.
+3. If you do not use website scraping, you can also close the CORS proxy:
+   comment out `include snippets/emby-cors-proxy.conf;` (`install.sh`
+   respects a commented include).
+
+**Verify, against your own server.** None of these requests leaves nginx,
+updated or not: the first asks for a host outside the allow-list, the others
+are an `OPTIONS` that nginx answers itself.
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' --path-as-is \
+  'https://emby.example.com/cors-proxy/https://example.com/%0d%0ax'            # 400 = updated, 403 = outdated
+curl -s -o /dev/null -w '%{http_code}\n' --path-as-is -X OPTIONS -H 'Referer: https://emby.example.com/web/index.html' \
+  'https://emby.example.com/api-proxy/tmdb/3/configuration%0d%0ax'             # 400 = updated, 204 = outdated
+curl -s -o /dev/null -w '%{http_code}\n' --path-as-is -X OPTIONS -H 'Referer: https://emby.example.com/web/index.html' \
+  'https://emby.example.com/api-proxy/tmdb/3/configuration%3Fx'                # 400 = updated, 204 = outdated
+```
+
+Each one counts for the fail2ban jail. From outside the LAN, do not add them
+to a `check.sh --from-wan` run (9 counted answers) within 10 minutes: at 10
+your address is banned for an hour.
+
+`check.sh` includes them, and the installer warns when the API proxy it is
+configured with does not answer `400`.
+
+**Limits.** It covers these two snippets, not other locations of your vhost:
+any `proxy_pass` built with `$uri` or with captures of a regex `location`
+needs the same check. It looks at the path only; the query string (`$args`)
+is not decoded by nginx and still reaches the destination encoded. Spaces and
+non-ASCII characters are still sent decoded, as before: they cannot break the
+request into two.
+
 ### 8. API proxy — key injection and one fixed upstream per location *(this project)*
 The addons are installed with a placeholder instead of the real keys; nginx
 strips `api_key=`/`apikey=` from the query and adds the real value (query
@@ -105,13 +185,27 @@ use of the proxy to reach arbitrary hosts, cookie leakage.
 ### 11. fail2ban *(host)*
 Jails read nginx's access logs: `[emby]` (Emby app-level auth failures),
 `[emby-admin-probe]` (403 on the admin paths), and this project's
-`[emby-api-proxy]` (401/403/405/429 on `/api-proxy/` and `/cors-proxy/`, including the
+`[emby-api-proxy]` (400/403/405/429 on `/api-proxy/` and `/cors-proxy/`, including the
 rate-limit 429, which nginx logs with the already rewritten upstream path,
 `maxretry 10` in `10m`, `bantime 1h`), and `[emby-web-scan]` (WordPress/PHP
 vulnerability scanners on the vhost: `/wp-json`, `xmlrpc`, `.env`, …,
 `maxretry 2`). Stops: sustained probing/abuse from one IP at the firewall,
 before nginx spends more cycles on it. Test a filter with
 `fail2ban-regex <log> <filter>` before enabling it.
+
+About `[emby-api-proxy]`:
+- Only answers produced by nginx count (`cache_status=-` in the log). A 400,
+  403 or 429 relayed from a third party does not: it would ban a browser for
+  the third party's decision.
+- The `401` for a missing or expired Emby session does **not** count: a
+  browser whose session expired produces a burst of them by opening one title.
+- Up to 1.3.3 the shipped jail did not set `backend`. Where the distribution
+  defaults to `systemd` (the RHEL family) it started, looked healthy and read
+  no file, so it never banned. Check yours: `fail2ban-client get
+  emby-api-proxy logpath` must list the two logs. `install.sh --fail2ban` now
+  fails if it does not.
+- Put your own network in `ignoreip`, in `/etc/fail2ban/jail.local`, section
+  `[emby-api-proxy]` (`install.sh` replaces the file in `jail.d/`).
 
 ### 11b. Native scan-path block *(`snippets/emby-scan-block.conf`, shipped here)*
 A regex `location` on the Emby vhost drops the same vulnerability-scan paths
@@ -176,7 +270,7 @@ URL, the Emby `log_format`s now also carry:
 
 Together with what the URL already carries unredacted (`X-Emby-Device-Id`,
 `X-Emby-Client`, and `UserId` on user-scoped paths, plus `PlaySessionId` on
-playback), the log keeps device-, user-, session- and request-level
+playback), the access log keeps device-, user-, session- and request-level
 traceability with **no** plaintext credential.
 
 Enabling njs cost exactly **one** generic line in `nginx.conf`
@@ -188,8 +282,9 @@ infrastructure, not Emby logic.
 Verified against **real production traffic** (the household's Samsung TV,
 mid-playback) rather than a synthetic request: `X-Emby-Token=REDACTED` and
 `api_key=REDACTED` confirmed, `token_id` stable across a session (1 id / 4
-requests) while `request_id` was unique per request, zero raw tokens logged
-since. Stops: session tokens sitting in plaintext, readable by anything with
+requests) while `request_id` was unique per request, zero raw tokens in the
+**access** logs since (the error log is a separate problem: layer 13b).
+Stops: session tokens sitting in plaintext, readable by anything with
 read access to the log file (backups, a log-shipper, another service on the
 same host), for as long as the log retention window (weeks to months here) —
 without losing forensic correlation.
@@ -207,6 +302,57 @@ without losing forensic correlation.
   into its templates. Documented here because the *finding* came from this project's
   investigation and affects this deployment either way.
 
+### 13b. Credentials in the nginx error log *(API proxy: this project; the rest: vhost)*
+`log_format` does not apply to `error_log`: its format is fixed, and every
+message about a request carries `request: "…"` and, if the failure concerns
+the upstream, `upstream: "…"`, both with the full query string. No `map` can
+redact them. Two credentials end up there:
+
+- **Emby session tokens**, when a client sends `X-Emby-Token=` in the URL and
+  that request fails (typically while Emby restarts).
+- **The third-party API keys**, in the API proxy: `upstream:` shows the URL
+  *after* nginx adds the key. A refused connection or a failed TLS handshake
+  with the provider was enough. Up to 1.3.3 the snippet logged at `warn`.
+
+nginx options, and what each one costs:
+
+| Option | Effect | Cost |
+|---|---|---|
+| Raise the `error_log` level of the locations that handle credentials (**used here**) | the messages are not written | the text of the reason is lost; compensated in the access log, below |
+| `limit_req_log_level` | removes only the rate-limit messages | connection failures, the most frequent case, stay |
+| Shorter retention (`rotate` in logrotate) | bounds how long a token stays on disk | they are still written; lowering it deletes older logs at the next rotation, needed ones included |
+| Permissions (`640`, a group without members) | limits who reads them | they are still written, and backups copy them |
+| Send `error_log` to syslog and rewrite it there | keeps the text, redacted | another component to maintain, and rules that must cover every repetition of the parameter |
+
+What ships: `emby-api-common.conf` logs at `emerg`, because messages at any
+lower level can include the key. The CORS proxy stays at `warn`: its URLs
+carry no credentials. Recommended for the vhost: `error_log … crit;` in the
+locations that proxy `/emby/` and `/web/` (`crit` keeps e.g. a full disk; such
+a message can still include a URL, but it is rare).
+
+To keep the diagnosis, add `upstream_addr=$upstream_addr
+upstream_status=$upstream_status` to the access `log_format`s
+(`conf.d/emby-prerequisites.conf.example` has them):
+
+| Access log | Meaning |
+|---|---|
+| `502`, `upstream_addr=-` | the name did not resolve: check `emby-resolver.conf` |
+| `502` with an address | connection refused or dropped, or TLS failure |
+| `504` | the destination did not answer in time |
+| `429`, `upstream_addr=-` | this server's rate limit |
+
+For the exact text, set the level back to `warn` while you reproduce the
+problem, then restore it and delete what was written.
+
+**Old logs keep what they already have.** Changing the level does not clean
+them. If that matters to you: remove or rewrite the old `emby_error.log*`
+(and their backups), sign out or remove the affected devices in Emby, which
+invalidates their tokens, and rotate any API key that shows up. To count lines without displaying them:
+
+```bash
+zgrep -ciE '(X-Emby-Token|api_?key)=[0-9a-z]{8,}' /var/log/nginx/emby_error.log*
+```
+
 ---
 
 ## Español
@@ -222,8 +368,8 @@ del host.
 navegador ──TLS──> vhost nginx ──> [chequeo de host] ──> [match de location]
                                                           │
               /emby/…, /web/…  ── rutas admin solo LAN ── filtro de métodos (WAN) ── Emby
-              /api-proxy/…     ── origen del cliente ── rate limit ── inyección de key ── caché ── TMDB/MDBList/Kinopoisk/OMDb
-              /cors-proxy/…    ── lista blanca de destinos ── filtro de métodos ── caché ── RT/AlloCiné web (opcional)
+              /api-proxy/…     ── chequeo de ruta ── origen del cliente ── rate limit ── inyección de key ── caché ── TMDB/MDBList/Kinopoisk/OMDb
+              /cors-proxy/…    ── chequeo de ruta ── lista blanca de destinos ── filtro de métodos ── caché ── RT/AlloCiné web (opcional)
                                                           │
                           fail2ban (lee los access logs de las tres rutas de arriba)
 ```
@@ -287,6 +433,87 @@ sesión viva de Emby, aunque falsifique el Referer.
 respondido localmente (`204`). Frena: scraping masivo a través del proxy,
 que quemaría el cupo diario de la key de MDBList.
 
+### 7b. Los dos proxies — caracteres de control en la ruta *(este proyecto)*
+Primera directiva de la location del CORS proxy y de `emby-api-common.conf`:
+
+```nginx
+if ($uri ~ "[\x00-\x1F\x7F]") { return 400; }
+```
+
+**Por qué hace falta.** nginx guarda la ruta decodificada en `$uri` y en las
+capturas de una `location` con regex. Cuando `proxy_pass` lleva variables,
+nginx manda la URI resultante tal cual, sin volver a codificarla. Así, un
+`%0D%0A` en la ruta pedida se convertía en un salto de línea real en el
+pedido que salía de nginx: lo que seguía se leía como un header nuevo, o como
+un segundo pedido por la misma conexión (CWE-93, inyección de CRLF / request
+splitting). Un segundo efecto, en la lista blanca del CORS proxy: en PCRE `$`
+también coincide antes de un salto de línea final, así que
+`<host permitido>%0A` pasaba el chequeo de host y dejaba ese salto en el
+header `Host` de salida.
+
+El API proxy tiene un segundo chequeo, justo después del primero:
+`if ($uri ~ "[?#]") { return 400; }`. Por el mismo motivo, un `?` codificado
+(`%3F`) en la ruta pasaba a ser el comienzo del query string de salida: el
+cliente podía poner parámetros propios *antes* de los que agrega nginx, y la
+key real quedaba dentro del valor del último parámetro del cliente. El CORS
+proxy no lo necesita: su `location` no coincide con una ruta que tenga un `?`
+decodificado, y sus pedidos no llevan credenciales.
+
+**Afecta a:** `emby-cors-proxy.conf` y `emby-api-common.conf` de las versiones
+1.0.0 a 1.3.3, si tu vhost los incluye.
+
+| | CORS proxy | API proxy |
+|---|---|---|
+| Quién podía mandarlo | cualquiera que llegue al vhost, sin sesión. `ENABLE_SITE_SCRAPING=0` no lo cambia: solo hace que los addons no usen la location | un cliente que pase las capas 6 y 6b: una sesión válida de Emby o una dirección de la LAN |
+| Adónde iba | solo a los servidores de los sitios de la lista blanca (`rottentomatoes.com`, `allocine.fr` y, hasta la 1.3.1, `themoviedb.org`), desde la dirección de tu servidor | solo al proveedor de API de esa location; el pedido alterado llevaba tu key de ese mismo proveedor |
+| Qué no permitía | elegir otro servidor al cual conectarse | elegir otro servidor al cual conectarse. La lectura de la key mediante un `?` codificado **no pudo descartarse**: depende de que el proveedor repita un parámetro en su respuesta. Corregido en la 1.3.4 |
+
+Reproducido contra un destino simulado, con los snippets completos. No se
+probó qué hacen los sitios y las APIs reales con un pedido así, y no hay
+evidencia de que se haya usado. Si en tu Emby tienen cuenta personas en las que
+no confiás del todo, considerá rotar las keys de API después de actualizar.
+
+**Actualizar una instalación existente:**
+
+1. Traé los archivos actuales y corré `./deploy/nginx/install.sh --vhost <tu archivo de vhost> --fail2ban`
+   (respalda, prueba y revierte solo). A mano: copiá `emby-cors-proxy.conf` y
+   `emby-api-common.conf` sobre los anteriores, después `nginx -t` y recargar.
+2. Si **pegaste** las locations en vez de incluir los archivos (p. ej. en la
+   pestaña *Advanced* de Nginx Proxy Manager), volvé a pegar la versión nueva,
+   o agregá la primera línea de arriba dentro de cada location `/cors-proxy/` y
+   `/api-proxy/`, antes que nada, y la de `[?#]` después de ella en las
+   `/api-proxy/`.
+3. Si no usás el scraping de sitios web, también podés cerrar el CORS proxy:
+   comentá `include snippets/emby-cors-proxy.conf;` (`install.sh` respeta un
+   include comentado).
+
+**Verificar, contra tu propio servidor.** Ninguno de estos pedidos sale de
+nginx, esté actualizado o no: el primero pide un host fuera de la lista
+blanca, los otros son un `OPTIONS` que nginx contesta solo.
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' --path-as-is \
+  'https://emby.example.com/cors-proxy/https://example.com/%0d%0ax'            # 400 = actualizado, 403 = desactualizado
+curl -s -o /dev/null -w '%{http_code}\n' --path-as-is -X OPTIONS -H 'Referer: https://emby.example.com/web/index.html' \
+  'https://emby.example.com/api-proxy/tmdb/3/configuration%0d%0ax'             # 400 = actualizado, 204 = desactualizado
+curl -s -o /dev/null -w '%{http_code}\n' --path-as-is -X OPTIONS -H 'Referer: https://emby.example.com/web/index.html' \
+  'https://emby.example.com/api-proxy/tmdb/3/configuration%3Fx'                # 400 = actualizado, 204 = desactualizado
+```
+
+Cada uno cuenta para la jail de fail2ban. Desde afuera de la LAN no los sumes
+a una corrida de `check.sh --from-wan` (9 respuestas contadas) dentro de los
+10 minutos: a las 10 tu dirección queda baneada una hora.
+
+`check.sh` los incluye, y el instalador avisa cuando el API proxy que
+tiene configurado no responde `400`.
+
+**Límites.** Cubre estos dos snippets, no otras locations de tu vhost:
+cualquier `proxy_pass` armado con `$uri` o con capturas de una `location` con
+regex necesita el mismo chequeo. Mira solo la ruta; nginx no decodifica el
+query string (`$args`), que sigue llegando codificado al destino. Los
+espacios y los caracteres no ASCII se siguen mandando decodificados, como
+antes: no pueden partir el pedido en dos.
+
 ### 8. API proxy — inyección de key y un solo destino por location *(este proyecto)*
 Los addons se instalan con un placeholder en vez de las keys reales; nginx
 quita `api_key=`/`apikey=` del query y agrega el valor real (query para
@@ -315,13 +542,27 @@ para llegar a hosts arbitrarios, fuga de cookies.
 ### 11. fail2ban *(host)*
 Las jails leen los access logs de nginx: `[emby]` (fallos de auth de la app
 Emby), `[emby-admin-probe]` (403 en las rutas admin) y la de este proyecto
-`[emby-api-proxy]` (401/403/405/429 en `/api-proxy/` y `/cors-proxy/`, incluido el
+`[emby-api-proxy]` (400/403/405/429 en `/api-proxy/` y `/cors-proxy/`, incluido el
 429 del rate limit, que nginx registra con la ruta del upstream ya reescrita,
 `maxretry 10` en `10m`, `bantime 1h`) y `[emby-web-scan]` (escáneres de
 vulnerabilidades WordPress/PHP en el vhost: `/wp-json`, `xmlrpc`, `.env`, …,
 `maxretry 2`). Frena: sondeo/abuso sostenido desde una IP, en el firewall,
 antes de que nginx gaste más ciclos. Probar un filtro con
 `fail2ban-regex <log> <filtro>` antes de habilitarlo.
+
+Sobre `[emby-api-proxy]`:
+- Solo cuentan las respuestas que produce nginx (`cache_status=-` en el log).
+  Un 400, 403 o 429 que viene de un tercero no cuenta: sería banear a un
+  navegador por una decisión del tercero.
+- El `401` por sesión de Emby ausente o vencida **no** cuenta: un navegador
+  con la sesión vencida produce una ráfaga con solo abrir un título.
+- Hasta la 1.3.3 la jail incluida no fijaba `backend`. Donde la distribución
+  usa `systemd` por defecto (la familia RHEL) arrancaba, parecía sana y no
+  leía ningún archivo, así que nunca baneaba. Revisá la tuya:
+  `fail2ban-client get emby-api-proxy logpath` tiene que listar los dos logs.
+  `install.sh --fail2ban` ahora falla si no es así.
+- Poné tu propia red en `ignoreip`, en `/etc/fail2ban/jail.local`, sección
+  `[emby-api-proxy]` (`install.sh` reemplaza el archivo de `jail.d/`).
 
 ### 11b. Bloqueo nativo de rutas de escaneo *(`snippets/emby-scan-block.conf`, incluido acá)*
 Un `location` regex en el vhost de Emby dropea las mismas rutas de escaneo con
@@ -389,7 +630,7 @@ token crudo de la URL, los `log_format` de Emby ahora llevan:
 
 Junto con lo que la URL ya lleva sin redactar (`X-Emby-Device-Id`,
 `X-Emby-Client`, y `UserId` en rutas por usuario, más `PlaySessionId` en
-reproducción), el log mantiene trazabilidad a nivel dispositivo, usuario,
+reproducción), el log de acceso mantiene trazabilidad a nivel dispositivo, usuario,
 sesión y request **sin** ninguna credencial en texto plano.
 
 Habilitar njs costó exactamente **una** línea genérica en `nginx.conf`
@@ -401,7 +642,8 @@ carga de módulos, no lógica de Emby.
 Verificado contra **tráfico real de producción** (la Smart TV Samsung de la
 casa, reproduciendo algo) en vez de un pedido sintético: `X-Emby-Token=REDACTED`
 y `api_key=REDACTED` confirmados, `token_id` estable en la sesión (1 id / 4
-requests) y `request_id` único por request, cero tokens crudos desde entonces.
+requests) y `request_id` único por request, cero tokens crudos en los logs de
+**acceso** desde entonces (el log de errores es otro problema: capa 13b).
 Frena: tokens de sesión quedando en texto plano, legibles por cualquier cosa
 con acceso de lectura al archivo de log (backups, un log-shipper, otro servicio
 en el mismo host), durante toda la ventana de retención — sin perder la
@@ -421,3 +663,57 @@ correlación forense.
   porte a sus templates. Se documenta acá porque
   el *hallazgo* salió de la investigación de este proyecto y afecta a este
   despliegue de cualquier manera.
+
+### 13b. Credenciales en el log de errores de nginx *(API proxy: este proyecto; el resto: vhost)*
+`log_format` no se aplica a `error_log`: su formato es fijo, y cada mensaje
+sobre un pedido lleva `request: "…"` y, si la falla es del upstream,
+`upstream: "…"`, los dos con el query string completo. Ningún `map` los puede
+redactar. Ahí terminan dos credenciales:
+
+- **Tokens de sesión de Emby**, cuando un cliente manda `X-Emby-Token=` en la
+  URL y ese pedido falla (lo típico: mientras Emby reinicia).
+- **Las keys de las APIs de terceros**, en el API proxy: `upstream:` muestra
+  la URL *después* de que nginx agrega la key. Alcanzaba con una conexión
+  rechazada o un handshake TLS fallido con el proveedor. Hasta la 1.3.3 el
+  snippet registraba en nivel `warn`.
+
+Opciones de nginx, y qué cuesta cada una:
+
+| Opción | Efecto | Costo |
+|---|---|---|
+| Subir el nivel de `error_log` en las locations que manejan credenciales (**la usada acá**) | los mensajes no se escriben | se pierde el texto del motivo; se compensa en el log de acceso, abajo |
+| `limit_req_log_level` | quita solo los mensajes del rate limit | quedan las fallas de conexión, el caso más frecuente |
+| Menos retención (`rotate` en logrotate) | acota cuánto tiempo queda un token en disco | se siguen escribiendo; bajarla borra logs viejos en la próxima rotación, incluidos los que hagan falta |
+| Permisos (`640`, un grupo sin miembros) | limita quién los lee | se siguen escribiendo, y los backups los copian |
+| Mandar `error_log` a syslog y reescribirlo ahí | conserva el texto, redactado | otro componente que mantener, y reglas que tienen que cubrir cada repetición del parámetro |
+
+Lo que viene en el proyecto: `emby-api-common.conf` registra en `emerg`,
+porque los mensajes de cualquier nivel inferior pueden incluir la key. El CORS
+proxy queda en `warn`: sus URLs no llevan credenciales. Recomendado para el
+vhost: `error_log … crit;` en las locations que proxyan `/emby/` y `/web/`
+(`crit` conserva, p. ej., un disco lleno; un mensaje así todavía puede incluir
+una URL, pero es raro).
+
+Para no perder diagnóstico, agregá `upstream_addr=$upstream_addr
+upstream_status=$upstream_status` a los `log_format` de acceso
+(`conf.d/emby-prerequisites.conf.example` los trae):
+
+| Log de acceso | Significado |
+|---|---|
+| `502`, `upstream_addr=-` | el nombre no resolvió: revisar `emby-resolver.conf` |
+| `502` con una dirección | conexión rechazada o cortada, o falla de TLS |
+| `504` | el destino no contestó a tiempo |
+| `429`, `upstream_addr=-` | el rate limit de este servidor |
+
+Si hace falta el texto exacto, volvé el nivel a `warn` mientras reproducís el
+problema; después restauralo y borrá lo que se haya escrito.
+
+**Los logs viejos conservan lo que ya tienen.** Cambiar el nivel no los
+limpia. Si te importa: borrá o reescribí los `emby_error.log*` viejos (y sus
+backups), cerrá la sesión de los dispositivos afectados en Emby o eliminalos,
+lo que invalida sus tokens, y rotá cualquier key de API que aparezca.
+Para contar líneas sin mostrarlas:
+
+```bash
+zgrep -ciE '(X-Emby-Token|api_?key)=[0-9a-z]{8,}' /var/log/nginx/emby_error.log*
+```

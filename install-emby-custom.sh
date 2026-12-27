@@ -113,7 +113,7 @@ DRY_RUN=0
 UNINSTALL=0
 STATUS_ONLY=0
 CHECK_UPDATES=0
-SCRIPT_VERSION="1.3.3"
+SCRIPT_VERSION="1.3.4"
 
 for arg in "$@"; do
     case "$arg" in
@@ -2766,6 +2766,26 @@ if [ -n "$API_PROXY_URL" ]; then
         warn "Installing anyway with the proxy URLs; TMDB/MDBList/Kinopoisk ratings will not show until the proxy works (check nginx: snippets/emby-api-proxy.conf, emby-api-keys.conf)."
     fi
     rm -f "$API_SMOKE_TMP"
+
+    # Outdated nginx snippets: they must refuse control characters and an
+    # encoded ? in the path (400). OPTIONS never leaves nginx, with or
+    # without those checks. The first answer other than 400 is reported.
+    for API_SMOKE_PATH in "tmdb/3/configuration%0d%0ax" "tmdb/3/configuration%3Fx"; do
+        API_SMOKE_STATUS="$(
+            curl --silent --request OPTIONS --path-as-is \
+                --connect-timeout 10 --max-time 20 \
+                "${API_SMOKE_RESOLVE[@]}" \
+                --header "Referer: $EMBY_URL/web/index.html" \
+                --output /dev/null --write-out '%{http_code}' \
+                "${API_PROXY_URL}${API_SMOKE_PATH}" 2>/dev/null || true
+        )"
+        [ "$API_SMOKE_STATUS" = "400" ] || break
+    done
+    case "$API_SMOKE_STATUS" in
+        400) ok "The nginx snippets reject unsafe characters in the path (HTTP 400)." ;;
+        204|403) warn "SECURITY: the nginx snippets are outdated (HTTP $API_SMOKE_STATUS, expected 400): update them with deploy/nginx/install.sh. See docs/SECURITY-LAYERS.md, layer 7b." ;;
+        *) warn "Could not check whether the nginx snippets are up to date (HTTP ${API_SMOKE_STATUS:-no response}, expected 400)." ;;
+    esac
 
     # Same probe for OMDb (awards), only when a key is configured: nginx must
     # have the same key (deploy/nginx/render-keys.sh) and the omdb/ location.

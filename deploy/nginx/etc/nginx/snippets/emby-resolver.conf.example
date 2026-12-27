@@ -6,7 +6,8 @@
 #
 # Use the resolvers your LAN is allowed to use. If the edge firewall forces
 # all DNS through a local filter (blocking 53/853 to the internet), public
-# resolvers here will time out ("could not be resolved (110)") and the
-# proxies will answer 502. Example: local DNS filter first, a second
+# resolvers here will time out and the proxies will answer 502 (the CORS
+# proxy logs "could not be resolved (110)"; the API proxy only shows the 502
+# in its access log, with upstream_addr=- if your log_format has that field). Example: local DNS filter first, a second
 # internal resolver as fallback. 192.0.2.x are documentation addresses.
 resolver 192.0.2.53 192.0.2.54 valid=300s ipv6=off;

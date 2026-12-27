@@ -15,7 +15,7 @@ jobs:
       - name: Syntax check
         run: |
           bash -n install-emby-custom.sh
-          for f in deploy/*.sh tests/run_tests.sh tests/unit/*.sh tests/integration/*.sh tests/lib/*.sh tests/stubs/*; do
+          for f in deploy/*.sh deploy/nginx/*.sh tests/run_tests.sh tests/unit/*.sh tests/integration/*.sh tests/lib/*.sh tests/stubs/*; do
             bash -n "$f"
           done
 

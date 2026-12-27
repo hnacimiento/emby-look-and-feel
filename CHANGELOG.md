@@ -13,6 +13,58 @@ with `./install-emby-custom.sh --version`.
 
 ### [Unreleased]
 
+### [1.3.4] - 2026-12-27
+
+Security release for the optional nginx files (`deploy/nginx/`). Updating the
+installer or the addons does not update nginx: run
+`./deploy/nginx/install.sh --vhost <file> --fail2ban` and then `check.sh`.
+
+#### Security
+- CORS proxy and API proxy (1.0.0 to 1.3.3): a percent-encoded line break in
+  the path (`%0D%0A`) reached the outgoing request as a real one, which
+  allowed adding headers or a second request towards the location's own
+  destination (CRLF injection, CWE-93). Cause: `$uri` and regex captures are
+  decoded, and `proxy_pass` with variables does not encode them again. Both
+  snippets now answer `400` to control characters in the path before anything
+  else. The CORS proxy could be reached without a session; the API proxy only
+  with a valid Emby session or from the LAN. Reproduced against a simulated
+  destination; its effect on the real sites was not tested, and there is no
+  evidence of use. Details, update steps and a harmless test:
+  `docs/SECURITY-LAYERS.md`, layer 7b.
+- API proxy (1.0.0 to 1.3.3): an encoded `?` in the path (`%3F`) started the
+  outgoing query string early, so a client with access could put its own
+  parameters before the real key. Reading the key that way could not be ruled
+  out. An encoded `?` or `#` in the path now answers `400`; no addon uses them.
+- API proxy: a failed connection or TLS handshake with a provider wrote the
+  real API key to nginx's error log (inside `upstream: "…"`), contrary to what
+  `SECURITY.md` said. `emby-api-common.conf` now logs at `emerg`. Existing
+  logs are not cleaned: see layer 13b.
+
+#### Fixed
+- fail2ban `[emby-api-proxy]`: the jail did not set `backend`, so on
+  distributions that default to `systemd` it ran without reading the logs and
+  never banned.
+- fail2ban filter: counts the new `400`; matches paths and user names with
+  spaces, and any method; no longer counts answers relayed from a third party.
+  The `401` for a missing session, which the documentation listed but the
+  filter never matched, is now documented as not counted.
+- `deploy/nginx/install.sh`: a failed upload was ignored and could leave the
+  update half applied. The upload is now verified before anything changes, and
+  any later failure (config test, reload, dropped connection) puts the
+  previous files back. The keys file is no longer briefly readable by other
+  users during the upload, the uploaded files belong to the remote user and not
+  to the local one, a vhost that is a symlink (`sites-enabled/`) is backed up
+  and restored as the real file, and new includes go to the `server {}` that
+  listens on 443.
+
+#### Added
+- `check.sh` and the installer's API proxy test verify that control characters
+  and an encoded `?` are refused (the installer only warns).
+- `conf.d/emby-prerequisites.conf.example`: the names the snippets expect from
+  the rest of the nginx configuration.
+- Layer 13b: options to keep Emby session tokens out of the nginx error log.
+- Tests: `test_nginx_path_guard.sh`, `test_nginx_activate.sh`.
+
 ### [1.3.3] - 2026-12-26
 
 Tested against Emby 4.10.3.0 (upstream: Embymalism CSS 4.10.3.0 of
@@ -285,6 +337,61 @@ versiones siguen [Versionado Semántico](https://semver.org/lang/es/). El
 script informa su versión con `./install-emby-custom.sh --version`.
 
 ### [Sin publicar]
+
+### [1.3.4] - 2026-12-27
+
+Versión de seguridad para los archivos opcionales de nginx (`deploy/nginx/`).
+Actualizar el instalador o los addons no actualiza nginx: corré
+`./deploy/nginx/install.sh --vhost <archivo> --fail2ban` y después `check.sh`.
+
+#### Seguridad
+- CORS proxy y API proxy (1.0.0 a 1.3.3): un salto de línea codificado en la
+  ruta (`%0D%0A`) llegaba al pedido de salida como uno real, lo que permitía
+  agregar headers o un segundo pedido hacia el propio destino de la location
+  (inyección de CRLF, CWE-93). Causa: `$uri` y las capturas de regex van
+  decodificadas, y `proxy_pass` con variables no las vuelve a codificar. Los
+  dos snippets ahora responden `400` a los caracteres de control en la ruta
+  antes que nada. Al CORS proxy se llegaba sin sesión; al API proxy, solo con
+  una sesión válida de Emby o desde la LAN. Reproducido contra un destino
+  simulado; no se probó el efecto en los sitios reales y no hay evidencia de
+  uso. Detalle, pasos para actualizar y una prueba inofensiva:
+  `docs/SECURITY-LAYERS.md`, capa 7b.
+- API proxy (1.0.0 a 1.3.3): un `?` codificado en la ruta (`%3F`) adelantaba el
+  comienzo del query string de salida, así que un cliente con acceso podía
+  poner parámetros propios antes de la key real. No pudo descartarse que se
+  leyera la key por esa vía. Un `?` o `#` codificado en la ruta ahora responde
+  `400`; ningún addon los usa.
+- API proxy: una conexión o un handshake TLS fallidos con un proveedor
+  escribían la key real en el log de errores de nginx (dentro de
+  `upstream: "…"`), al revés de lo que decía `SECURITY.md`.
+  `emby-api-common.conf` ahora registra en `emerg`. Los logs existentes no se
+  limpian: ver la capa 13b.
+
+#### Corregido
+- fail2ban `[emby-api-proxy]`: la jail no fijaba `backend`, así que en las
+  distribuciones que usan `systemd` por defecto corría sin leer los logs y
+  nunca baneaba.
+- Filtro de fail2ban: cuenta el nuevo `400`; reconoce rutas y nombres de
+  usuario con espacios, y cualquier método; ya no cuenta respuestas que vienen
+  de un tercero. El `401` por falta de sesión, que la documentación listaba
+  pero el filtro nunca reconoció, queda documentado como no contado.
+- `deploy/nginx/install.sh`: una subida fallida se ignoraba y podía dejar la
+  actualización a medias. Ahora la subida se verifica antes de cambiar nada, y
+  cualquier falla posterior (prueba de config, recarga, conexión cortada)
+  vuelve a poner los archivos anteriores. El archivo de keys ya no queda
+  legible por otros usuarios durante la subida, los archivos subidos son del
+  usuario remoto y no del local, un vhost que es un symlink (`sites-enabled/`)
+  se respalda y restaura como el archivo real, y los includes nuevos van al
+  `server {}` que escucha en 443.
+
+#### Agregado
+- `check.sh` y la prueba del API proxy del instalador verifican que se
+  rechacen los caracteres de control y un `?` codificado (el instalador solo avisa).
+- `conf.d/emby-prerequisites.conf.example`: los nombres que los snippets
+  esperan del resto de la configuración de nginx.
+- Capa 13b: opciones para que los tokens de sesión de Emby no queden en el log
+  de errores de nginx.
+- Tests: `test_nginx_path_guard.sh`, `test_nginx_activate.sh`.
 
 ### [1.3.3] - 2026-12-26
 

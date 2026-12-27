@@ -12,6 +12,15 @@
 # those sites forbid automated access). Without it, only the checks nginx
 # answers by itself run (allow-list 403s, OPTIONS, POST).
 #
+# The refused-path checks expect 400 and are harmless against a server that
+# lacks them: they use a host outside the allow-list and an OPTIONS
+# request, which nginx answers itself (403 / 204) without contacting anyone.
+#
+# From outside the LAN always use --from-wan: that run produces 9 answers the
+# emby-api-proxy fail2ban jail counts, and it bans at 10 in 10 minutes. A
+# second run, or manual checks added to this one, gets your address banned:
+# wait 10 minutes or add it to ignoreip first.
+#
 # The base URL is the public Emby vhost (the one users open). --lan-origin
 # is the direct Emby URL on your LAN, used to check that the API proxy also
 # accepts calls from a browser that opened Emby by IP.
@@ -110,6 +119,8 @@ check "foreign Referer -> 403" 403 -H "Referer: https://evil.example/" "$BASE/ap
 check "look-alike domain -> 403" 403 -H "Referer: ${BASE}.evil.example/" "$BASE/api-proxy/tmdb/3/configuration?api_key=$PLACEHOLDER"
 [ -n "$LAN_ORIGIN" ] && check "LAN Origin ($LAN_ORIGIN) -> 200" 200 -H "Origin: $LAN_ORIGIN" "$BASE/api-proxy/tmdb/3/configuration?api_key=$PLACEHOLDER"
 check "OPTIONS preflight -> 204" 204 -X OPTIONS -H "$REF" "$BASE/api-proxy/tmdb/3/configuration"
+check "control characters in the path -> 400" 400 --path-as-is -X OPTIONS -H "$REF" "$BASE/api-proxy/tmdb/3/configuration%0d%0ax"
+check "encoded ? in the path -> 400" 400 --path-as-is -X OPTIONS -H "$REF" "$BASE/api-proxy/tmdb/3/configuration%3Fx"
 check "POST -> 405" 405 -X POST -H "$REF" "$BASE/api-proxy/tmdb/3/configuration"
 if grep -qiE 'api_key=|apikey=' "$TMP/body"; then echo "  [FAIL] a response body contains an API key parameter"; FAIL=$((FAIL + 1)); else echo "  [ok]   no API key leaks in response bodies"; PASS=$((PASS + 1)); fi
 
@@ -128,8 +139,10 @@ echo "  (skipped: upstream page fetches; pass --cors-upstream to include them)"
 fi
 check "TMDB website not allow-listed -> 403" 403 "$BASE/cors-proxy/https://www.themoviedb.org/movie/27205/watch?locale=US"
 check "non-allow-listed host -> 403" 403 "$BASE/cors-proxy/https://example.com/"
+check "control characters in the path -> 400" 400 --path-as-is "$BASE/cors-proxy/https://example.com/%0d%0ax"
 check "OPTIONS -> 204" 204 -X OPTIONS "$BASE/cors-proxy/https://www.rottentomatoes.com/m/x"
-check "POST -> 405" 405 -X POST "$BASE/cors-proxy/https://www.rottentomatoes.com/m/x"
+# Left out from outside the LAN to stay under the jail's limit (see the header).
+[ "$FROM_WAN" = "1" ] || check "POST -> 405" 405 -X POST "$BASE/cors-proxy/https://www.rottentomatoes.com/m/x"
 
 echo
 echo "passed: $PASS, failed: $FAIL"

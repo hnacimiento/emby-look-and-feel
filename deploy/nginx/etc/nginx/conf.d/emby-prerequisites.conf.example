@@ -1,0 +1,57 @@
+# ============================================================
+# What the snippets of this project expect from the rest of the nginx
+# configuration (http context). Only for a vhost that does not define these
+# names yet: copy to /etc/nginx/conf.d/emby-prerequisites.conf, adjust the
+# addresses, and drop whatever your configuration already has (nginx refuses
+# duplicated zones, upstreams and log formats).
+#
+# Also needed: snippets/emby-api-keys.conf and snippets/emby-resolver.conf
+# (from their .example), and the directory /var/cache/nginx owned by the
+# nginx user.
+# ============================================================
+
+# Emby itself (session check of the API proxy).
+upstream emby_backend {
+    server 192.168.1.10:8096;
+}
+
+# Clients that skip the session check: ONLY your own network. If nginx sits
+# behind another proxy, restore the client address first (realip module);
+# otherwise every visitor arrives with the proxy's address.
+geo $emby_lan_client {
+    default        0;
+    127.0.0.1/32   1;
+    192.168.1.0/24 1;
+}
+
+# Cache of the CORS proxy.
+proxy_cache_path /var/cache/nginx/emby_cors levels=1:2 keys_zone=disk_cache:10m
+                 max_size=512m inactive=7d use_temp_path=off;
+
+# Query string for the access logs. It redacts the usual credentials; a
+# repeated parameter is only redacted once. If you install
+# conf.d/emby-log-redaction.conf (it needs njs), drop the second map: that
+# file defines $emby_args_safe too.
+map $args $args_safe {
+    default                                             $args;
+    "~*^(?<pre>.*(?:^|&)api_?key=)[^&]*(?<post>.*)$"    "${pre}REDACTED${post}";
+}
+map $args_safe $emby_args_safe {
+    default                                                 $args_safe;
+    "~*^(?<pre>.*(?:^|&))X-Emby-Token=[^&]*(?<post>.*)$"    "${pre}X-Emby-Token=REDACTED${post}";
+}
+
+# Log formats. Keep the order up to cache_status: the fail2ban filter reads
+# it. upstream_addr/upstream_status tell a DNS failure (502 with
+# upstream_addr=-) from a connection failure without needing the error log.
+# With emby-log-redaction.conf you can append token_id=$emby_token_id.
+log_format emby_cache  '$remote_addr - $remote_user [$time_local] "$request_method $uri$is_args$emby_args_safe $server_protocol" '
+                       '$status $body_bytes_sent "$http_referer" '
+                       '"$http_user_agent" "$http_x_forwarded_for" '
+                       'cache_status=$upstream_cache_status request_id=$request_id '
+                       'upstream_addr=$upstream_addr upstream_status=$upstream_status';
+log_format emby_timing '$remote_addr - $remote_user [$time_local] "$request_method $uri$is_args$emby_args_safe $server_protocol" '
+                       '$status $body_bytes_sent "$http_referer" '
+                       '"$http_user_agent" "$http_x_forwarded_for" '
+                       'request_time=$request_time request_id=$request_id '
+                       'upstream_addr=$upstream_addr upstream_status=$upstream_status';
