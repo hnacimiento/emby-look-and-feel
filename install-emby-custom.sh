@@ -1895,7 +1895,7 @@ if [ "$STATUS_ONLY" = "1" ]; then
         printf '  %-22s CHANGED (%s now, %s at install time: re-run the installer, not reapply)\n' "Emby version" "$EMBY_SERVER_VERSION" "$STATUS_INSTALLED_EMBY"; STATUS_DRIFT=1
     fi
     printf '  %-22s %s\n' "NativeSpotlight plugin" "$NATIVE_SPOTLIGHT_PLUGIN"
-    if docker inspect "$CONTAINER" -f '{{.Id}}' 2>/dev/null | grep -qF "$(grep -o '"container_id": "[0-9a-f]*"' "$STATUS_MANIFEST" | cut -d'"' -f4)"; then
+    if grep -qF "$(grep -o '"container_id": "[0-9a-f]*"' "$STATUS_MANIFEST" | cut -d'"' -f4)" < <(docker inspect "$CONTAINER" -f '{{.Id}}' 2>/dev/null); then
         status_container_id_row 1 "$STATUS_DRIFT"
     else
         status_container_id_row 0 "$STATUS_DRIFT"
@@ -1951,7 +1951,7 @@ download_file() {
         die_precheck "Download of $label ($url) failed, HTTP ${status:-no response}."
     fi
 
-    if head -c 2000 "$tmp" | grep -qiE '<!doctype[[:space:]]+html|<html[ >]'; then
+    if grep -qiE '<!doctype[[:space:]]+html|<html[ >]' < <(head -c 2000 "$tmp"); then
         rm -f "$tmp"
         die_precheck "$label looks like an HTML page (404/redirect), not the expected file."
     fi

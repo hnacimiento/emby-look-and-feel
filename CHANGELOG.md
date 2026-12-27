@@ -19,6 +19,9 @@ with `./install-emby-custom.sh --version`.
   customizations on the new instance: the `container id` row now reads
   `RECREATED` and the exit code is `0`. Missing or changed files still count
   as drift, as before.
+- Installer and `deploy/nginx/check.sh`: no more `command | grep -q` under
+  `pipefail` (ShellCheck SC2337), where an early `grep` exit could turn a match
+  into a failure.
 
 ### [1.3.2] - 2026-11-13
 
@@ -272,6 +275,9 @@ script informa su versión con `./install-emby-custom.sh --version`.
   restauraron las personalizaciones en la instancia nueva: la fila
   `container id` ahora dice `RECREATED` y el exit code es `0`. Los archivos
   faltantes o cambiados siguen contando como diferencia, como antes.
+- Instalador y `deploy/nginx/check.sh`: se eliminó `comando | grep -q` bajo
+  `pipefail` (ShellCheck SC2337), donde la salida temprana de `grep` podía
+  convertir una coincidencia en un fallo.
 
 ### [1.3.2] - 2026-11-13
 

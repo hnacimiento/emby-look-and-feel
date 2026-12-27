@@ -60,7 +60,7 @@ check() {
 # Never echo a session token: the cookie value IS the Emby access token.
 redact() { sed -E 's/(emby_proxy_token=)[0-9a-f]{32}/\1<redacted>/g'; }
 header_is() { # header_is NAME EXPECTED_SUBSTRING LABEL  (on the last response)
-    if grep -i "^$1:" "$TMP/headers" | grep -qi -- "$2"; then
+    if grep -qi -- "$2" < <(grep -i "^$1:" "$TMP/headers"); then
         printf '  [ok]   %-58s %s\n' "$3" "$(grep -i "^$1:" "$TMP/headers" | tr -d '\r' | head -1 | redact)"; PASS=$((PASS + 1))
     else
         printf '  [FAIL] %-58s header %s: %s\n' "$3" "$1" "$(grep -i "^$1:" "$TMP/headers" | tr -d '\r' | head -1 | redact)"; FAIL=$((FAIL + 1))
