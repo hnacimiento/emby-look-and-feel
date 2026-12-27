@@ -13,6 +13,19 @@ with `./install-emby-custom.sh --version`.
 
 ### [Unreleased]
 
+### [1.3.3] - 2026-12-26
+
+Tested against Emby 4.10.3.0 (upstream: Embymalism CSS 4.10.3.0 of
+2026-12-05; the six addons and `spotlight-items.txt` are unchanged).
+
+#### Changed
+- `TESTED_EMBY_VERSION` is `4.10.3.0`; the compatibility table lists
+  4.10.3.0 as current and 4.10.2.0 as earlier. The CSS auto-match picks
+  upstream's `main` CSS on Emby 4.10.3.0 and the archived
+  `Embymalism_4.10.2.0.css` on 4.10.2.0.
+- Upstream removed its custom splash screen from the CSS: Emby's own splash
+  screen is shown now.
+
 #### Fixed
 - `--status` no longer reports drift only because the container was recreated
   (app restart or update) when reapply or the watchdog already restored the
@@ -22,6 +35,10 @@ with `./install-emby-custom.sh --version`.
 - Installer and `deploy/nginx/check.sh`: no more `command | grep -q` under
   `pipefail` (ShellCheck SC2337), where an early `grep` exit could turn a match
   into a failure.
+
+#### Notes
+- Seen on a real upgrade: the watchdog with `--installer` (still at 1.3.2)
+  detected the new Emby version and reinstalled on its own.
 
 ### [1.3.2] - 2026-11-13
 
@@ -269,6 +286,19 @@ script informa su versión con `./install-emby-custom.sh --version`.
 
 ### [Sin publicar]
 
+### [1.3.3] - 2026-12-26
+
+Probado contra Emby 4.10.3.0 (upstream: CSS de Embymalism 4.10.3.0 del
+2026-12-05; los seis addons y `spotlight-items.txt` no cambiaron).
+
+#### Cambiado
+- `TESTED_EMBY_VERSION` es `4.10.3.0`; la tabla de compatibilidad muestra
+  4.10.3.0 como actual y 4.10.2.0 como anterior. La elección automática del
+  CSS toma el `main` de upstream en Emby 4.10.3.0 y el
+  `Embymalism_4.10.2.0.css` archivado en 4.10.2.0.
+- Upstream quitó del CSS su pantalla de carga personalizada: ahora se ve la
+  propia de Emby.
+
 #### Corregido
 - `--status` ya no informa diferencias solo porque el container se recreó
   (reinicio o actualización de la app) cuando reapply o el watchdog ya
@@ -278,6 +308,10 @@ script informa su versión con `./install-emby-custom.sh --version`.
 - Instalador y `deploy/nginx/check.sh`: se eliminó `comando | grep -q` bajo
   `pipefail` (ShellCheck SC2337), donde la salida temprana de `grep` podía
   convertir una coincidencia en un fallo.
+
+#### Notas
+- Visto en una actualización real: el watchdog con `--installer` (todavía en
+  1.3.2) detectó la versión nueva de Emby y reinstaló solo.
 
 ### [1.3.2] - 2026-11-13
 
